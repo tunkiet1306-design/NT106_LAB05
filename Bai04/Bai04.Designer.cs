@@ -1,16 +1,10 @@
+#nullable enable
 namespace LAB05.Bai04
 {
     partial class Bai04
     {
-        /// <summary>
-        ///  Required designer variable.
-        /// </summary>
-        private System.ComponentModel.IContainer components = null;
+        private System.ComponentModel.IContainer? components = null;
 
-        /// <summary>
-        ///  Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
             if (disposing && (components != null))
@@ -22,23 +16,14 @@ namespace LAB05.Bai04
 
         #region Windows Form Designer generated code
 
-        /// <summary>
-        ///  Required method for Designer support - do not modify
-        ///  the contents of this method with the code editor.
-        /// </summary>
         private void InitializeComponent()
         {
-            SuspendLayout();
-            // 
-            // Bai04
-            // 
-            AutoScaleDimensions = new SizeF(7F, 15F);
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(800, 450);
-            Name = "Bai04";
-            StartPosition = FormStartPosition.CenterScreen;
-            Text = "Bài 04 - Quản lý phòng vé";
-            ResumeLayout(false);
+            this.SuspendLayout();
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.ClientSize = new System.Drawing.Size(1340, 840);
+            this.Name = "Bai04";
+            this.Text = "Quản Lý Phòng Vé (Phiên bản 5) - Beta Cinemas";
+            this.ResumeLayout(false);
         }
 
         #endregion
