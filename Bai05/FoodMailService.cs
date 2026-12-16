@@ -42,37 +42,45 @@ namespace LAB05.Bai05
             IMailFolder inbox = client.Inbox;
             await inbox.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
 
-            // Chỉ tìm các thư chưa đọc để tránh xử lý lại các đóng góp cũ.
+            // Chỉ tìm các thư chưa đọc và lọc nhanh tiêu đề qua Envelope trước khi tải toàn bộ nội dung.
             IList<UniqueId> uids = await inbox.SearchAsync(SearchQuery.NotSeen, cancellationToken);
 
             int scanned = 0;
             int added = 0;
             int skipped = 0;
 
-            foreach (UniqueId uid in uids)
+            if (uids.Count > 0)
             {
-                MimeMessage message = await inbox.GetMessageAsync(uid, cancellationToken);
-                if (!ContributionParser.IsContributionSubject(message.Subject))
-                {
-                    continue;
-                }
+                IList<IMessageSummary> summaries = await inbox.FetchAsync(
+                    uids,
+                    MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope,
+                    cancellationToken);
 
-                scanned++;
-                List<FoodItem> foods = ContributionParser.ParseMessage(message);
-                foreach (FoodItem food in foods)
+                foreach (IMessageSummary summary in summaries)
                 {
-                    if (_database.InsertIfNotExists(food))
+                    if (!ContributionParser.IsContributionSubject(summary.Envelope?.Subject))
                     {
-                        added++;
+                        continue;
                     }
-                    else
-                    {
-                        skipped++;
-                    }
-                }
 
-                // Đánh dấu đã đọc trên server sau khi đã phân tích và lưu xong.
-                await inbox.AddFlagsAsync(uid, MessageFlags.Seen, true, cancellationToken);
+                    MimeMessage message = await inbox.GetMessageAsync(summary.UniqueId, cancellationToken);
+                    scanned++;
+                    List<FoodItem> foods = ContributionParser.ParseMessage(message);
+                    foreach (FoodItem food in foods)
+                    {
+                        if (_database.InsertIfNotExists(food))
+                        {
+                            added++;
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+
+                    // Đánh dấu đã đọc trên server sau khi đã phân tích và lưu xong.
+                    await inbox.AddFlagsAsync(summary.UniqueId, MessageFlags.Seen, true, cancellationToken);
+                }
             }
 
             await client.DisconnectAsync(true, cancellationToken);
