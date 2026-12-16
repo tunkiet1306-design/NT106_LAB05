@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MailKit;
@@ -35,21 +36,21 @@ namespace LAB05.Bai02
             }
 
             string cleanPassword = rawPassword.Replace(" ", "");
-            SetUiLoadingState(true, "Đang kết nối tới IMAP server...");
+            SetUiLoadingState(true, "Đang tải các thư mới nhất qua IMAP...");
 
             try
             {
-                await LoadInboxAsync(email, cleanPassword, limit);
+                await LoadLatestEmailsAsync(email, cleanPassword, limit);
 
                 _activeEmail = email;
                 _activePassword = cleanPassword;
-                SetUiLoadingState(false, "Tải danh sách thư thành công! (Nhấp đúp để đọc thư)", Color.ForestGreen);
+                SetUiLoadingState(false, "Đã tải thư mới nhất! (Nhấp đúp vào thư để xem chi tiết)", Color.ForestGreen);
             }
             catch (AuthenticationException)
             {
                 SetUiLoadingState(false, "Xác thực thất bại.", Color.Crimson);
                 MessageBox.Show(
-                    "Đăng nhập IMAP thất bại. Vui lòng kiểm tra lại Gmail, App Password và đảm bảo đã bật IMAP trong cài đặt Gmail.",
+                    "Đăng nhập IMAP thất bại. Vui lòng kiểm tra lại Gmail, App Password và bật IMAP trong cài đặt Gmail.",
                     "Lỗi xác thực",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -57,11 +58,7 @@ namespace LAB05.Bai02
             catch (Exception ex)
             {
                 SetUiLoadingState(false, "Lỗi kết nối IMAP.", Color.Crimson);
-                MessageBox.Show(
-                    "Không thể tải email qua IMAP:\n" + ex.Message,
-                    "Lỗi",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                MessageBox.Show("Không thể tải email:\n" + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -82,7 +79,7 @@ namespace LAB05.Bai02
             return true;
         }
 
-        private async Task LoadInboxAsync(string email, string appPassword, int limit)
+        private async Task LoadLatestEmailsAsync(string email, string appPassword, int limit)
         {
             using (var client = new ImapClient())
             {
@@ -93,16 +90,15 @@ namespace LAB05.Bai02
                 await inbox.OpenAsync(FolderAccess.ReadOnly);
 
                 int totalMessages = inbox.Count;
-                int recentMessages = inbox.Recent;
-
                 lblTotalValue.Text = totalMessages.ToString();
-                lblRecentValue.Text = recentMessages.ToString();
+                lblRecentValue.Text = inbox.Recent.ToString();
 
                 lvEmails.BeginUpdate();
                 lvEmails.Items.Clear();
 
                 if (totalMessages > 0)
                 {
+                    // Chỉ lấy đúng 'limit' thư nằm ở cuối danh sách (các thư mới nhất)
                     int startIndex = Math.Max(0, totalMessages - limit);
                     int endIndex = totalMessages - 1;
 
@@ -111,7 +107,12 @@ namespace LAB05.Bai02
                         endIndex,
                         MessageSummaryItems.Envelope | MessageSummaryItems.UniqueId);
 
-                    foreach (var summary in summaries.OrderByDescending(s => s.Index))
+                    // Sắp xếp giảm dần theo thời gian nhận và chỉ số thư
+                    var latestMessages = summaries
+                        .OrderByDescending(s => s.Envelope?.Date ?? DateTimeOffset.MinValue)
+                        .ThenByDescending(s => s.Index);
+
+                    foreach (var summary in latestMessages)
                     {
                         string subject = string.IsNullOrWhiteSpace(summary.Envelope?.Subject)
                             ? "(Không có tiêu đề)"
@@ -146,7 +147,7 @@ namespace LAB05.Bai02
                 return;
             }
 
-            SetUiLoadingState(true, "Đang tải nội dung thư...");
+            SetUiLoadingState(true, "Đang mở nội dung thư...");
 
             try
             {
@@ -175,14 +176,14 @@ namespace LAB05.Bai02
 
         private void ShowEmailDetailDialog(MimeMessage message)
         {
-            string bodyContent = !string.IsNullOrWhiteSpace(message.TextBody)
-                ? message.TextBody
-                : (message.HtmlBody ?? "(Email không có nội dung hiển thị)");
+            string htmlContent = !string.IsNullOrWhiteSpace(message.HtmlBody)
+                ? message.HtmlBody
+                : $"<pre style='font-family:Segoe UI;font-size:14px;'>{WebUtility.HtmlEncode(message.TextBody ?? "(Không có nội dung)")}</pre>";
 
             using (var dialog = new Form())
             {
                 dialog.Text = message.Subject ?? "(Không có tiêu đề)";
-                dialog.Size = new Size(650, 460);
+                dialog.Size = new Size(700, 500);
                 dialog.StartPosition = FormStartPosition.CenterParent;
 
                 var lblHeader = new Label
@@ -193,15 +194,13 @@ namespace LAB05.Bai02
                     Text = $"From: {message.From}\nDate: {message.Date.LocalDateTime:dd/MM/yyyy HH:mm:ss}\nSubject: {message.Subject}"
                 };
 
-                var rtbContent = new RichTextBox
+                var webBrowser = new WebBrowser
                 {
                     Dock = DockStyle.Fill,
-                    ReadOnly = true,
-                    BackColor = Color.White,
-                    Text = bodyContent
+                    DocumentText = htmlContent
                 };
 
-                dialog.Controls.Add(rtbContent);
+                dialog.Controls.Add(webBrowser);
                 dialog.Controls.Add(lblHeader);
                 dialog.ShowDialog(this);
             }

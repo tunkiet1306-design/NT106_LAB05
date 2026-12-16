@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MailKit.Net.Pop3;
@@ -14,7 +17,7 @@ namespace LAB05.Bai03
         private const string Pop3Host = "pop.gmail.com";
         private const int Pop3Port = 995;
 
-        private string _activeEmail = string.Empty;
+        private string _activePopUsername = string.Empty;
         private string _activePassword = string.Empty;
 
         public Bai03()
@@ -34,21 +37,23 @@ namespace LAB05.Bai03
             }
 
             string cleanPassword = rawPassword.Replace(" ", "");
-            SetUiLoadingState(true, "Đang kết nối tới POP3 server...");
+            string popUsername = BuildRecentGmailUsername(email);
+
+            SetUiLoadingState(true, "Đang tải các thư mới nhất qua POP3...");
 
             try
             {
-                await LoadPop3MessagesAsync(email, cleanPassword, limit);
+                await LoadLatestPop3EmailsAsync(popUsername, cleanPassword, limit);
 
-                _activeEmail = email;
+                _activePopUsername = popUsername;
                 _activePassword = cleanPassword;
-                SetUiLoadingState(false, "Tải danh sách thư POP3 thành công! (Nhấp đúp để đọc thư)", Color.ForestGreen);
+                SetUiLoadingState(false, "Đã tải thư mới nhất! (Nhấp đúp vào thư để xem chi tiết)", Color.ForestGreen);
             }
             catch (AuthenticationException)
             {
                 SetUiLoadingState(false, "Xác thực thất bại.", Color.Crimson);
                 MessageBox.Show(
-                    "Đăng nhập POP3 thất bại. Vui lòng kiểm tra lại Gmail, App Password và đảm bảo đã bật POP trong cài đặt Gmail.",
+                    "Đăng nhập POP3 thất bại. Vui lòng kiểm tra lại Gmail, App Password và bật POP trong cài đặt Gmail.",
                     "Lỗi xác thực",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -56,11 +61,7 @@ namespace LAB05.Bai03
             catch (Exception ex)
             {
                 SetUiLoadingState(false, "Lỗi kết nối POP3.", Color.Crimson);
-                MessageBox.Show(
-                    "Không thể tải email qua POP3:\n" + ex.Message,
-                    "Lỗi",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                MessageBox.Show("Không thể tải email qua POP3:\n" + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -85,21 +86,32 @@ namespace LAB05.Bai03
             return true;
         }
 
-        private async Task LoadPop3MessagesAsync(string email, string appPassword, int limit)
+        private string BuildRecentGmailUsername(string email)
+        {
+            // Gmail POP3 cần tiền tố "recent:" để trả về các thư mới nhất thay vì lô thư cũ từ nhiều năm trước
+            if (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase) &&
+                !email.StartsWith("recent:", StringComparison.OrdinalIgnoreCase))
+            {
+                return "recent:" + email;
+            }
+            return email;
+        }
+
+        private async Task LoadLatestPop3EmailsAsync(string popUsername, string appPassword, int limit)
         {
             using (var client = new Pop3Client())
             {
                 await client.ConnectAsync(Pop3Host, Pop3Port, SecureSocketOptions.SslOnConnect);
-                await client.AuthenticateAsync(email, appPassword);
+                await client.AuthenticateAsync(popUsername, appPassword);
 
                 int totalMessages = client.Count;
                 lblTotalValue.Text = totalMessages.ToString();
 
-                lvEmails.BeginUpdate();
-                lvEmails.Items.Clear();
+                var fetchedItems = new List<(int Index, DateTimeOffset Date, string Subject, string From, string FormattedDate)>();
 
                 if (totalMessages > 0)
                 {
+                    // Duyệt ngược từ thư cuối cùng (mới nhất) về trước đúng 'limit' thư
                     int startIndex = Math.Max(0, totalMessages - limit);
 
                     for (int i = totalMessages - 1; i >= startIndex; i--)
@@ -115,17 +127,29 @@ namespace LAB05.Bai03
                             : headers[HeaderId.From];
 
                         string rawDate = headers[HeaderId.Date] ?? string.Empty;
-                        string formattedDate = DateUtils.TryParse(rawDate, out DateTimeOffset parsedDate)
+                        DateTimeOffset parsedDate = DateUtils.TryParse(rawDate, out DateTimeOffset dt)
+                            ? dt
+                            : DateTimeOffset.MinValue;
+
+                        string formattedDate = parsedDate != DateTimeOffset.MinValue
                             ? parsedDate.LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
                             : rawDate;
 
-                        var item = new ListViewItem(subject);
-                        item.SubItems.Add(from);
-                        item.SubItems.Add(formattedDate);
-                        item.Tag = i;
-
-                        lvEmails.Items.Add(item);
+                        fetchedItems.Add((i, parsedDate, subject, from, formattedDate));
                     }
+                }
+
+                lvEmails.BeginUpdate();
+                lvEmails.Items.Clear();
+
+                foreach (var mail in fetchedItems.OrderByDescending(m => m.Date).ThenByDescending(m => m.Index))
+                {
+                    var item = new ListViewItem(mail.Subject);
+                    item.SubItems.Add(mail.From);
+                    item.SubItems.Add(mail.FormattedDate);
+                    item.Tag = mail.Index;
+
+                    lvEmails.Items.Add(item);
                 }
 
                 lvEmails.EndUpdate();
@@ -135,7 +159,7 @@ namespace LAB05.Bai03
 
         private async void lvEmails_DoubleClick(object sender, EventArgs e)
         {
-            if (lvEmails.SelectedItems.Count == 0 || string.IsNullOrEmpty(_activeEmail))
+            if (lvEmails.SelectedItems.Count == 0 || string.IsNullOrEmpty(_activePopUsername))
             {
                 return;
             }
@@ -145,7 +169,7 @@ namespace LAB05.Bai03
                 return;
             }
 
-            SetUiLoadingState(true, "Đang tải nội dung thư...");
+            SetUiLoadingState(true, "Đang mở nội dung thư...");
 
             try
             {
@@ -153,7 +177,7 @@ namespace LAB05.Bai03
                 using (var client = new Pop3Client())
                 {
                     await client.ConnectAsync(Pop3Host, Pop3Port, SecureSocketOptions.SslOnConnect);
-                    await client.AuthenticateAsync(_activeEmail, _activePassword);
+                    await client.AuthenticateAsync(_activePopUsername, _activePassword);
 
                     message = await client.GetMessageAsync(messageIndex);
 
@@ -172,14 +196,14 @@ namespace LAB05.Bai03
 
         private void ShowEmailDetailDialog(MimeMessage message)
         {
-            string bodyContent = !string.IsNullOrWhiteSpace(message.TextBody)
-                ? message.TextBody
-                : (message.HtmlBody ?? "(Email không có nội dung hiển thị)");
+            string htmlContent = !string.IsNullOrWhiteSpace(message.HtmlBody)
+                ? message.HtmlBody
+                : $"<pre style='font-family:Segoe UI;font-size:14px;'>{WebUtility.HtmlEncode(message.TextBody ?? "(Không có nội dung)")}</pre>";
 
             using (var dialog = new Form())
             {
                 dialog.Text = message.Subject ?? "(Không có tiêu đề)";
-                dialog.Size = new Size(650, 460);
+                dialog.Size = new Size(700, 500);
                 dialog.StartPosition = FormStartPosition.CenterParent;
 
                 var lblHeader = new Label
@@ -190,15 +214,13 @@ namespace LAB05.Bai03
                     Text = $"From: {message.From}\nDate: {message.Date.LocalDateTime:dd/MM/yyyy HH:mm:ss}\nSubject: {message.Subject}"
                 };
 
-                var rtbContent = new RichTextBox
+                var webBrowser = new WebBrowser
                 {
                     Dock = DockStyle.Fill,
-                    ReadOnly = true,
-                    BackColor = Color.White,
-                    Text = bodyContent
+                    DocumentText = htmlContent
                 };
 
-                dialog.Controls.Add(rtbContent);
+                dialog.Controls.Add(webBrowser);
                 dialog.Controls.Add(lblHeader);
                 dialog.ShowDialog(this);
             }
